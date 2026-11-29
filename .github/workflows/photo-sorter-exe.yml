@@ -19,7 +19,47 @@ jobs:
       - name: Build onefile exe
         working-directory: tools/photo-sorter
         run: pyinstaller --onefile --noconsole --name Photo_Sorter Photo_Sorter.py
+
+      - name: Package exe with task scripts
+        shell: pwsh
+        run: |
+          $out = "package"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item tools/photo-sorter/dist/Photo_Sorter.exe, tools/photo-sorter/*.ps1, tools/photo-sorter/*.bat $out
+
+      - name: Check PowerShell scripts parse
+        shell: powershell
+        run: |
+          foreach ($f in Get-ChildItem package\*.ps1) {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { $errs | ForEach-Object { Write-Error "$($f.Name): $_" }; exit 1 }
+            Write-Host "OK $($f.Name)"
+          }
+
+      - name: Test --auto exits silently without a DCIM card
+        shell: powershell
+        run: |
+          '{"destination_dir": "C:\\Windows\\Temp", "valid_extensions": [".jpg"]}' | Set-Content package\config.json
+          $p = Start-Process package\Photo_Sorter.exe -ArgumentList "--auto" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error "--auto did not exit (dialog shown?)"; exit 1 }
+          Write-Host "Exited with code $($p.ExitCode)"
+          Remove-Item package\config.json
+
+      - name: Test task install and uninstall
+        shell: powershell
+        run: |
+          & package\Installer-Tache.ps1
+          if ($LASTEXITCODE) { exit 1 }
+          $t = Get-ScheduledTask -TaskName "Photo Sorter - carte SD"
+          $t.Triggers | Format-List Subscription, Enabled
+          $t.Actions | Format-List Execute, Arguments, WorkingDirectory
+          if ($t.Triggers[0].Subscription -notmatch "EventID=1006") { Write-Error "bad trigger"; exit 1 }
+          if ($t.Actions[0].Arguments -ne "--auto") { Write-Error "bad action"; exit 1 }
+          & package\Desinstaller-Tache.ps1
+          if (Get-ScheduledTask -TaskName "Photo Sorter - carte SD" -ErrorAction SilentlyContinue) { Write-Error "task still present"; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: Photo_Sorter-exe
-          path: tools/photo-sorter/dist/Photo_Sorter.exe
+          path: package/

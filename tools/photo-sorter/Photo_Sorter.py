@@ -1,10 +1,11 @@
-# Photo Sorter -- version 3.2
+# Photo Sorter -- version 3.3
 
 import os
 import sys
 import shutil
 import json
 import string
+import time
 import tkinter as tk
 from tkinter import filedialog, ttk, messagebox
 from datetime import datetime
@@ -16,6 +17,11 @@ if getattr(sys, "frozen", False):
 else:
     SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(SCRIPT_DIR, "config.json")
+
+# --auto: launched by the Windows Task Scheduler when a disk is connected.
+# Stay silent when there is nothing to do (no DCIM folder, no new photos).
+AUTO_MODE = "--auto" in sys.argv
+AUTO_WAIT_SECONDS = 20  # time given to Windows to mount the card
 
 def select_directory(title_text: str) -> str:
     """Opens a GUI dialog to select a directory."""
@@ -86,6 +92,15 @@ def find_dcim_drive() -> str:
             
     return ""
 
+def wait_for_dcim_drive(timeout: float) -> str:
+    """Retries find_dcim_drive() until a DCIM folder appears or the timeout expires."""
+    deadline = time.monotonic() + timeout
+    while True:
+        dcim = find_dcim_drive()
+        if dcim or time.monotonic() >= deadline:
+            return dcim
+        time.sleep(1)
+
 def get_file_date(file_path: str) -> str:
     """Gets the file's modification time and formats it as yyyy.mm.dd."""
     timestamp = os.path.getmtime(file_path)
@@ -145,6 +160,11 @@ def run_process(root, source_dir, dest_dir, valid_extensions, progress_bar, stat
             
     # PHASE 3: TRANSFERRING
     total_to_transfer = len(files_to_transfer)
+
+    # Automatic run with nothing new on the card: close without bothering the user
+    if AUTO_MODE and total_to_transfer == 0 and not error_log:
+        root.destroy()
+        return
     progress_bar['maximum'] = total_to_transfer if total_to_transfer > 0 else 1
     progress_bar['value'] = 0
     
@@ -196,10 +216,17 @@ def main():
     root.withdraw()
     root.attributes("-topmost", True)
     
-    source_dir = find_dcim_drive()
-    if not source_dir:
-        messagebox.showerror("Error", "No DCIM folder found on any connected drive.")
-        sys.exit(0)
+    if AUTO_MODE:
+        source_dir = wait_for_dcim_drive(AUTO_WAIT_SECONDS)
+        if not source_dir:
+            # Not a camera card (USB stick, disk removal...): exit silently
+            root.destroy()
+            sys.exit(0)
+    else:
+        source_dir = find_dcim_drive()
+        if not source_dir:
+            messagebox.showerror("Error", "No DCIM folder found on any connected drive.")
+            sys.exit(0)
         
     # Load configuration (Destination directory & Valid extensions)
     config = load_or_create_config()
@@ -244,3 +271,4 @@ if __name__ == "__main__":
 # Version 3.0: GUI overhaul. Implemented a native Windows-style Progressbar UI using tkinter.ttk. Separated logic into 3 visual phases (Scanning, Creating folders, Transferring). Progress bar only increments during the transfer phase. Added detailed end-of-process error logging and messagebox summaries. Handled folder/file duplication skipping gracefully.
 # Version 3.1: Added functionality to automatically open the destination folder in Windows File Explorer after closing the completion messagebox using os.startfile.
 # Version 3.2: Migrated valid file extensions to config.json. The script now dynamically reads extensions and will automatically append default extensions (.jpeg, .jpg, .png, .raw, .cr2, .cr3, .dng) to existing config files if missing.
+# Version 3.3: Added --auto mode for the Windows Task Scheduler (launched when a disk is connected). Waits up to 20 s for the card to mount, and exits silently when no DCIM folder is found or there are no new photos to transfer.
