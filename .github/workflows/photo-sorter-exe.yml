@@ -25,7 +25,7 @@ jobs:
         run: |
           $out = "package"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item tools/photo-sorter/dist/Photo_Sorter.exe, tools/photo-sorter/*.ps1, tools/photo-sorter/*.bat $out
+          Copy-Item tools/photo-sorter/dist/Photo_Sorter.exe, tools/photo-sorter/*.ps1, tools/photo-sorter/*.bat, tools/photo-sorter/*.xml $out
 
       - name: Check PowerShell scripts parse
         shell: powershell
@@ -58,6 +58,17 @@ jobs:
           if ($t.Actions[0].Arguments -ne "--auto") { Write-Error "bad action"; exit 1 }
           & package\Desinstaller-Tache.ps1
           if (Get-ScheduledTask -TaskName "Photo Sorter - carte SD" -ErrorAction SilentlyContinue) { Write-Error "task still present"; exit 1 }
+
+      - name: Test XML task import
+        shell: powershell
+        run: |
+          schtasks /create /xml package\Photo_Sorter_Tache.xml /tn "Photo Sorter XML test"
+          if ($LASTEXITCODE) { exit 1 }
+          $t = Get-ScheduledTask -TaskName "Photo Sorter XML test"
+          $t.Triggers | Format-List Subscription, Enabled
+          $t.Actions | Format-List Execute, Arguments
+          if ($t.Triggers[0].Subscription -notmatch "EventID=1006") { Write-Error "bad trigger"; exit 1 }
+          schtasks /delete /tn "Photo Sorter XML test" /f
 
       - uses: actions/upload-artifact@v4
         with:
